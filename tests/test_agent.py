@@ -1,14 +1,16 @@
+"""
+Tests for agent.py, updated for the shared-core swap: _decide_next() and
+_synthesize() no longer take an anthropic.Anthropic client parameter --
+they call osint_brief.claude_client.call_claude() directly, and run_agent()
+no longer constructs a client at all (api_key is threaded through as a
+plain string). Tests patch "osint_brief.agent.call_claude" and return plain
+response strings instead of mock message objects.
+"""
 import json
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from osint_brief.models import OsintBrief, RawResult, ToolCall
-
-
-def _make_msg(text: str) -> MagicMock:
-    m = MagicMock()
-    m.content = [MagicMock(text=text)]
-    return m
 
 
 def _raw(title: str = "Result") -> RawResult:
@@ -34,74 +36,66 @@ _MOCK_EMPTY: list = []
 
 
 class TestDecideNext(unittest.TestCase):
-    @patch("osint_brief.agent.anthropic.Anthropic")
-    def test_returns_search_decision(self, MockClient):
-        client = MockClient.return_value
-        client.messages.create.return_value = _make_msg(_decision_json())
+    @patch("osint_brief.agent.call_claude")
+    def test_returns_search_decision(self, mock_call):
+        mock_call.return_value = _decision_json()
         from osint_brief.agent import _decide_next
-        result = _decide_next(client, "Target", [], 8)
+        result = _decide_next("Target", [], 8)
         self.assertEqual(result["action"], "search")
         self.assertEqual(result["tool"], "search_news")
 
-    @patch("osint_brief.agent.anthropic.Anthropic")
-    def test_returns_synthesize_decision(self, MockClient):
-        client = MockClient.return_value
-        client.messages.create.return_value = _make_msg(json.dumps({"action": "synthesize", "rationale": "done"}))
+    @patch("osint_brief.agent.call_claude")
+    def test_returns_synthesize_decision(self, mock_call):
+        mock_call.return_value = json.dumps({"action": "synthesize", "rationale": "done"})
         from osint_brief.agent import _decide_next
-        result = _decide_next(client, "Target", [], 1)
+        result = _decide_next("Target", [], 1)
         self.assertEqual(result["action"], "synthesize")
 
-    @patch("osint_brief.agent.anthropic.Anthropic")
-    def test_strips_markdown_code_fence(self, MockClient):
-        client = MockClient.return_value
-        wrapped = "```json\n" + _decision_json() + "\n```"
-        client.messages.create.return_value = _make_msg(wrapped)
+    @patch("osint_brief.agent.call_claude")
+    def test_strips_markdown_code_fence(self, mock_call):
+        mock_call.return_value = "```json\n" + _decision_json() + "\n```"
         from osint_brief.agent import _decide_next
-        result = _decide_next(client, "Target", [], 5)
+        result = _decide_next("Target", [], 5)
         self.assertEqual(result["action"], "search")
 
-    @patch("osint_brief.agent.anthropic.Anthropic")
-    def test_invalid_json_raises(self, MockClient):
-        client = MockClient.return_value
-        client.messages.create.return_value = _make_msg("not json at all")
+    @patch("osint_brief.agent.call_claude")
+    def test_invalid_json_raises(self, mock_call):
+        mock_call.return_value = "not json at all"
         from osint_brief.agent import _decide_next
         with self.assertRaises(Exception):
-            _decide_next(client, "Target", [], 5)
+            _decide_next("Target", [], 5)
 
 
 class TestSynthesize(unittest.TestCase):
-    @patch("osint_brief.agent.anthropic.Anthropic")
-    def test_returns_parsed_dict(self, MockClient):
-        client = MockClient.return_value
-        client.messages.create.return_value = _make_msg(_SYNTH_JSON)
+    @patch("osint_brief.agent.call_claude")
+    def test_returns_parsed_dict(self, mock_call):
+        mock_call.return_value = _SYNTH_JSON
         tc = ToolCall(1, "search_news", "test", "why", [_raw()])
         from osint_brief.agent import _synthesize
-        result = _synthesize(client, "Target", [tc])
+        result = _synthesize("Target", [tc])
         self.assertEqual(result["executive_summary"], "Summary text.")
         self.assertEqual(len(result["key_findings"]), 2)
 
-    @patch("osint_brief.agent.anthropic.Anthropic")
-    def test_strips_code_fence_in_synthesis(self, MockClient):
-        client = MockClient.return_value
-        client.messages.create.return_value = _make_msg("```json\n" + _SYNTH_JSON + "\n```")
+    @patch("osint_brief.agent.call_claude")
+    def test_strips_code_fence_in_synthesis(self, mock_call):
+        mock_call.return_value = "```json\n" + _SYNTH_JSON + "\n```"
         tc = ToolCall(1, "search_news", "test", "why", [_raw()])
         from osint_brief.agent import _synthesize
-        result = _synthesize(client, "Target", [tc])
+        result = _synthesize("Target", [tc])
         self.assertIn("executive_summary", result)
 
 
 class TestRunAgent(unittest.TestCase):
     @patch("osint_brief.agent.TOOLS")
-    @patch("osint_brief.agent.anthropic.Anthropic")
-    def test_search_then_synthesize(self, MockClient, mock_tools):
-        client = MockClient.return_value
+    @patch("osint_brief.agent.call_claude")
+    def test_search_then_synthesize(self, mock_call, mock_tools):
         mock_tools.__contains__ = lambda self, k: k == "search_news"
         mock_tools.__getitem__ = lambda self, k: (lambda q: _MOCK_NEWS_RESULTS)
 
-        client.messages.create.side_effect = [
-            _make_msg(_decision_json()),   # decide: search_news
-            _make_msg(json.dumps({"action": "synthesize", "rationale": "done"})),  # decide: synthesize
-            _make_msg(_SYNTH_JSON),        # synthesis
+        mock_call.side_effect = [
+            _decision_json(),   # decide: search_news
+            json.dumps({"action": "synthesize", "rationale": "done"}),  # decide: synthesize
+            _SYNTH_JSON,        # synthesis
         ]
 
         from osint_brief.agent import run_agent
@@ -112,19 +106,16 @@ class TestRunAgent(unittest.TestCase):
         self.assertEqual(len(result.key_findings), 2)
 
     @patch("osint_brief.agent.TOOLS")
-    @patch("osint_brief.agent.anthropic.Anthropic")
-    def test_max_calls_stops_loop(self, MockClient, mock_tools):
-        client = MockClient.return_value
+    @patch("osint_brief.agent.call_claude")
+    def test_max_calls_stops_loop(self, mock_call, mock_tools):
         mock_tools.__contains__ = lambda self, k: k == "search_news"
         mock_tools.__getitem__ = lambda self, k: (lambda q: [_raw()])
 
         # Always say "search" — loop must stop at max_calls=2
-        search_decision = _make_msg(_decision_json(query="query one"))
-        search_decision2 = _make_msg(_decision_json(query="query two"))
-        client.messages.create.side_effect = [
-            search_decision,
-            search_decision2,
-            _make_msg(_SYNTH_JSON),  # synthesis
+        mock_call.side_effect = [
+            _decision_json(query="query one"),
+            _decision_json(query="query two"),
+            _SYNTH_JSON,  # synthesis
         ]
 
         from osint_brief.agent import run_agent
@@ -132,9 +123,8 @@ class TestRunAgent(unittest.TestCase):
         self.assertEqual(result.tool_calls_used, 2)
 
     @patch("osint_brief.agent.TOOLS")
-    @patch("osint_brief.agent.anthropic.Anthropic")
-    def test_duplicate_query_skipped(self, MockClient, mock_tools):
-        client = MockClient.return_value
+    @patch("osint_brief.agent.call_claude")
+    def test_duplicate_query_skipped(self, mock_call, mock_tools):
         mock_tools.__contains__ = lambda self, k: k == "search_news"
         call_count = {"n": 0}
         def fake_search(q):
@@ -144,11 +134,11 @@ class TestRunAgent(unittest.TestCase):
 
         # Same query twice, then synthesize
         dup_query = _decision_json(query="same query")
-        client.messages.create.side_effect = [
-            _make_msg(dup_query),
-            _make_msg(dup_query),  # duplicate — should be skipped
-            _make_msg(json.dumps({"action": "synthesize", "rationale": "done"})),
-            _make_msg(_SYNTH_JSON),
+        mock_call.side_effect = [
+            dup_query,
+            dup_query,  # duplicate — should be skipped
+            json.dumps({"action": "synthesize", "rationale": "done"}),
+            _SYNTH_JSON,
         ]
 
         from osint_brief.agent import run_agent
@@ -157,26 +147,24 @@ class TestRunAgent(unittest.TestCase):
         self.assertEqual(result.tool_calls_used, 1)
 
     @patch("osint_brief.agent.TOOLS")
-    @patch("osint_brief.agent.anthropic.Anthropic")
-    def test_unknown_tool_skipped(self, MockClient, mock_tools):
-        client = MockClient.return_value
+    @patch("osint_brief.agent.call_claude")
+    def test_unknown_tool_skipped(self, mock_call, mock_tools):
         mock_tools.__contains__ = lambda self, k: False  # no tools match
 
-        client.messages.create.side_effect = [
-            _make_msg(_decision_json(tool="nonexistent_tool")),
-            _make_msg(json.dumps({"action": "synthesize", "rationale": "done"})),
-            _make_msg(_SYNTH_JSON),
+        mock_call.side_effect = [
+            _decision_json(tool="nonexistent_tool"),
+            json.dumps({"action": "synthesize", "rationale": "done"}),
+            _SYNTH_JSON,
         ]
 
         from osint_brief.agent import run_agent
         result = run_agent("Target", max_calls=8, api_key="fake-key")
         self.assertEqual(result.tool_calls_used, 0)
 
-    @patch("osint_brief.agent.anthropic.Anthropic")
-    def test_empty_history_returns_no_intel_brief(self, MockClient):
-        client = MockClient.return_value
+    @patch("osint_brief.agent.call_claude")
+    def test_empty_history_returns_no_intel_brief(self, mock_call):
         # Claude always raises → loop exits with empty history
-        client.messages.create.side_effect = Exception("API error")
+        mock_call.side_effect = Exception("API error")
 
         from osint_brief.agent import run_agent
         result = run_agent("Target", max_calls=8, api_key="fake-key")
@@ -185,16 +173,15 @@ class TestRunAgent(unittest.TestCase):
         self.assertIn("No intelligence", result.executive_summary)
 
     @patch("osint_brief.agent.TOOLS")
-    @patch("osint_brief.agent.anthropic.Anthropic")
-    def test_callback_invoked_per_tool_call(self, MockClient, mock_tools):
-        client = MockClient.return_value
+    @patch("osint_brief.agent.call_claude")
+    def test_callback_invoked_per_tool_call(self, mock_call, mock_tools):
         mock_tools.__contains__ = lambda self, k: k == "search_news"
         mock_tools.__getitem__ = lambda self, k: (lambda q: [_raw(), _raw()])
 
-        client.messages.create.side_effect = [
-            _make_msg(_decision_json()),
-            _make_msg(json.dumps({"action": "synthesize", "rationale": "done"})),
-            _make_msg(_SYNTH_JSON),
+        mock_call.side_effect = [
+            _decision_json(),
+            json.dumps({"action": "synthesize", "rationale": "done"}),
+            _SYNTH_JSON,
         ]
 
         calls = []
@@ -208,16 +195,15 @@ class TestRunAgent(unittest.TestCase):
         self.assertEqual(calls[0][2], 2)
 
     @patch("osint_brief.agent.TOOLS")
-    @patch("osint_brief.agent.anthropic.Anthropic")
-    def test_synthesis_failure_returns_partial_brief(self, MockClient, mock_tools):
-        client = MockClient.return_value
+    @patch("osint_brief.agent.call_claude")
+    def test_synthesis_failure_returns_partial_brief(self, mock_call, mock_tools):
         mock_tools.__contains__ = lambda self, k: k == "search_news"
         mock_tools.__getitem__ = lambda self, k: (lambda q: [_raw()])
 
-        client.messages.create.side_effect = [
-            _make_msg(_decision_json()),
-            _make_msg(json.dumps({"action": "synthesize", "rationale": "done"})),
-            MagicMock(content=[MagicMock(text="not valid json {{{")]),  # synthesis breaks
+        mock_call.side_effect = [
+            _decision_json(),
+            json.dumps({"action": "synthesize", "rationale": "done"}),
+            "not valid json {{{",  # synthesis breaks
         ]
 
         from osint_brief.agent import run_agent
@@ -226,9 +212,8 @@ class TestRunAgent(unittest.TestCase):
         self.assertIn("Synthesis failed", result.executive_summary)
 
     @patch("osint_brief.agent.TOOLS")
-    @patch("osint_brief.agent.anthropic.Anthropic")
-    def test_findings_with_empty_text_excluded(self, MockClient, mock_tools):
-        client = MockClient.return_value
+    @patch("osint_brief.agent.call_claude")
+    def test_findings_with_empty_text_excluded(self, mock_call, mock_tools):
         mock_tools.__contains__ = lambda self, k: k == "search_news"
         mock_tools.__getitem__ = lambda self, k: (lambda q: [_raw()])
 
@@ -242,10 +227,10 @@ class TestRunAgent(unittest.TestCase):
             "assessment": "Assessment.",
         })
 
-        client.messages.create.side_effect = [
-            _make_msg(_decision_json()),
-            _make_msg(json.dumps({"action": "synthesize", "rationale": "done"})),
-            _make_msg(synth_with_empty),
+        mock_call.side_effect = [
+            _decision_json(),
+            json.dumps({"action": "synthesize", "rationale": "done"}),
+            synth_with_empty,
         ]
 
         from osint_brief.agent import run_agent

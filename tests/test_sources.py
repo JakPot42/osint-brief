@@ -69,7 +69,7 @@ class TestArxivSearch(unittest.TestCase):
                 el.text = text
         return ET.tostring(root, encoding="unicode")
 
-    @patch("osint_brief.sources.arxiv.requests.get")
+    @patch("osint_brief.arxiv_client.requests.get")
     def test_happy_path_parses_title_and_url(self, mock_get):
         mock_get.return_value.raise_for_status.return_value = None
         mock_get.return_value.text = self._make_atom([
@@ -82,27 +82,27 @@ class TestArxivSearch(unittest.TestCase):
         self.assertEqual(results[0].source_type, "arxiv")
         self.assertEqual(results[0].date, "2026-05-01")
 
-    @patch("osint_brief.sources.arxiv.requests.get")
+    @patch("osint_brief.arxiv_client.requests.get")
     def test_empty_feed_returns_empty_list(self, mock_get):
         mock_get.return_value.raise_for_status.return_value = None
         mock_get.return_value.text = self._make_atom([])
         from osint_brief.sources.arxiv import search
         self.assertEqual(search("test"), [])
 
-    @patch("osint_brief.sources.arxiv.requests.get")
+    @patch("osint_brief.arxiv_client.requests.get")
     def test_network_error_returns_empty_list(self, mock_get):
         mock_get.side_effect = Exception("timeout")
         from osint_brief.sources.arxiv import search
         self.assertEqual(search("test"), [])
 
-    @patch("osint_brief.sources.arxiv.requests.get")
+    @patch("osint_brief.arxiv_client.requests.get")
     def test_malformed_xml_returns_empty_list(self, mock_get):
         mock_get.return_value.raise_for_status.return_value = None
         mock_get.return_value.text = "<not valid xml>><<"
         from osint_brief.sources.arxiv import search
         self.assertEqual(search("test"), [])
 
-    @patch("osint_brief.sources.arxiv.requests.get")
+    @patch("osint_brief.arxiv_client.requests.get")
     def test_date_truncated_to_10_chars(self, mock_get):
         mock_get.return_value.raise_for_status.return_value = None
         mock_get.return_value.text = self._make_atom([

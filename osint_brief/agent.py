@@ -1,12 +1,10 @@
 from __future__ import annotations
 
 import json
-import os
 from datetime import datetime, timezone
 from typing import Callable
 
-import anthropic
-
+from osint_brief.claude_client import call_claude
 from osint_brief.models import Finding, OsintBrief, ToolCall
 from osint_brief.sources import TOOL_DESCRIPTIONS, TOOLS
 
@@ -75,10 +73,10 @@ def _format_history(history: list[ToolCall]) -> str:
 
 
 def _decide_next(
-    client: anthropic.Anthropic,
     target: str,
     history: list[ToolCall],
     calls_remaining: int,
+    api_key: str | None = None,
 ) -> dict:
     tool_desc_str = "\n".join(f"- {k}: {v}" for k, v in TOOL_DESCRIPTIONS.items())
     system = _DECISION_SYSTEM.format(tool_descriptions=tool_desc_str)
@@ -90,14 +88,13 @@ def _decide_next(
         "Decide next action:"
     )
 
-    msg = client.messages.create(
-        model=MODEL,
-        max_tokens=256,
+    raw = call_claude(
+        [{"role": "user", "content": user}],
         system=system,
-        messages=[{"role": "user", "content": user}],
-    )
-
-    raw = msg.content[0].text.strip()
+        max_tokens=256,
+        model=MODEL,
+        api_key=api_key,
+    ).strip()
     # Strip markdown code fences if Claude wraps the JSON
     if raw.startswith("```"):
         raw = raw.split("```")[1]
@@ -123,21 +120,20 @@ def _build_source_context(history: list[ToolCall]) -> str:
     return "\n".join(lines)
 
 
-def _synthesize(client: anthropic.Anthropic, target: str, history: list[ToolCall]) -> dict:
+def _synthesize(target: str, history: list[ToolCall], api_key: str | None = None) -> dict:
     user = (
         f"Target: {target}\n\n"
         f"COLLECTED INTELLIGENCE:\n{_build_source_context(history)}\n\n"
         "Produce the intelligence brief JSON:"
     )
 
-    msg = client.messages.create(
-        model=MODEL,
-        max_tokens=2048,
+    raw = call_claude(
+        [{"role": "user", "content": user}],
         system=_SYNTHESIS_SYSTEM,
-        messages=[{"role": "user", "content": user}],
-    )
-
-    raw = msg.content[0].text.strip()
+        max_tokens=2048,
+        model=MODEL,
+        api_key=api_key,
+    ).strip()
     if raw.startswith("```"):
         raw = raw.split("```")[1]
         if raw.startswith("json"):
@@ -153,13 +149,12 @@ def run_agent(
     on_tool_call: Callable[[str, str, int], None] | None = None,
 ) -> OsintBrief:
     """Run the bounded OSINT collection loop, then synthesize a SITREP brief."""
-    client = anthropic.Anthropic(api_key=api_key or os.environ.get("ANTHROPIC_API_KEY"))
     history: list[ToolCall] = []
     seen_queries: set[str] = set()
 
     for i in range(max_calls):
         try:
-            decision = _decide_next(client, target, history, calls_remaining=max_calls - i)
+            decision = _decide_next(target, history, calls_remaining=max_calls - i, api_key=api_key)
         except Exception:
             break
 
@@ -205,7 +200,7 @@ def run_agent(
         )
 
     try:
-        synthesis = _synthesize(client, target, history)
+        synthesis = _synthesize(target, history, api_key=api_key)
     except Exception as exc:
         synthesis = {
             "executive_summary": f"Synthesis failed: {exc}",
