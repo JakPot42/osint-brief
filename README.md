@@ -96,13 +96,13 @@ osint_brief/
 
 The agent uses Claude's JSON-proposal pattern (same as the Fault Injector agentic loop and GhostTrace Deep Trace): Claude proposes `{"action": "search", "tool": "...", "query": "..."}` or `{"action": "synthesize"}`, the code executes it, results are fed back, repeat. No Anthropic tool-use API needed — pure JSON round-trips, fully inspectable, easy to test with mocks.
 
-## Portfolio Context
+## Related projects
 
-P34 in the JakPot42 defense analytics portfolio. Designed as the prose-output layer for an OSINT toolchain that also includes:
-- **P5 SENTINEL** — adversary narrative clustering and DISARM TTP detection
-- **P50 FL OSINT Triage** — foreign-language RSS scoring (TASS, RT, Global Times, IRNA)
-- **P34 OSINT Brief** — structured SITREP synthesis from public sources (this tool)
+Part of the JakPot42 defense-analytics portfolio. Designed as the prose-output layer for an OSINT toolchain that also includes:
+- **SENTINEL** — adversary narrative clustering and DISARM TTP detection
+- **Foreign-Language OSINT Triage** — foreign-language RSS scoring (TASS, RT, Global Times, IRNA)
+- **OSINT Brief** — structured SITREP synthesis from public sources (this tool)
 
-All three feed into the **Analyst's Desk** product concept (Phase 6).
+All three feed into the **Analyst's Desk** workbench.
 
 All sources are publicly available open-source information. Verify all findings independently before acting on them.
